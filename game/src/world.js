@@ -7,13 +7,13 @@
 import { GRAVITY, SEAS, VIEW, WATER_Y } from './config.js';
 import { makeRng, randInt, randRange, pick } from './random.js';
 
-export const EV_BOOM = 1, EV_SPLASH = 2, EV_HIT = 4, EV_COIN = 8, EV_THUNDER = 16, EV_CLICK = 32;
+export const EV_BOOM = 1, EV_SPLASH = 2, EV_HIT = 4, EV_COIN = 8, EV_THUNDER = 16, EV_CLICK = 32, EV_SINK = 64;
 
 const ENEMY_KINDS = {
   sloop: { hp: 70, speed: 52, damage: 6, reload: 3.4, sail: '#e8e0cc', name: 'Sloop' },
-  frigate: { hp: 130, speed: 42, damage: 9, reload: 3.0, sail: '#d84f3d', name: 'Frigate' },
-  flagship: { hp: 260, speed: 36, damage: 12, reload: 2.7, sail: '#f2b63d', name: 'Flagship' },
-  ghost: { hp: 560, speed: 40, damage: 15, reload: 2.4, sail: '#9fe8d8', name: 'The Drowned Crown' },
+  frigate: { hp: 130, speed: 42, damage: 8, reload: 3.0, sail: '#d84f3d', name: 'Frigate' },
+  flagship: { hp: 260, speed: 36, damage: 11, reload: 2.7, sail: '#f2b63d', name: 'Flagship' },
+  ghost: { hp: 560, speed: 40, damage: 13, reload: 2.8, sail: '#9fe8d8', name: 'The Drowned Crown' },
 };
 
 export class World {
@@ -32,11 +32,13 @@ export class World {
     this.over = false;
     this.won = false;
     this.sinkTimer = 0;
+    this.shake = 0;
+    this.hurtFlash = 0;
     this.player = {
       x: 420, vx: 0, facing: 1, hull: 100, hullMax: 100, sailHp: 100,
       sailTrim: 1, crew: 18, crewMax: 24, morale: 78,
       cargo: { rum: 2, silk: 1, spice: 0, gold: 0 }, cargoCap: 12,
-      fireCd: 0, aimAngle: -0.6, aimPower: 520, healFlash: 0,
+      fireCd: 0, aimAngle: -0.6, aimPower: 520, healFlash: 0, flash: 0,
     };
     this.startSea(0);
   }
@@ -72,7 +74,7 @@ export class World {
     const flagX = Math.min(sea.width - 1400, sea.treasureX + 1500);
     for (let i = 0; i < sea.enemies; i++) {
       const kind = i % 2 === 0 ? 'sloop' : 'frigate';
-      this.spawnEnemy(kind, 1800 + i * ((sea.width - 3200) / Math.max(1, sea.enemies)) + randRange(rng, -200, 200));
+      this.spawnEnemy(kind, 1500 + i * ((sea.width - 3200) / Math.max(1, sea.enemies)) + randRange(rng, -200, 200));
     }
     const ghost = index === SEAS.length - 1;
     this.spawnEnemy(ghost ? 'ghost' : 'flagship', flagX);
@@ -89,7 +91,7 @@ export class World {
     const spec = ENEMY_KINDS[kind];
     const hp = kind === 'flagship' || kind === 'ghost' ? this.sea.flagshipHp : spec.hp;
     this.enemies.push({
-      kind, x, vx: 0, hp, maxHp: hp, facing: -1,
+      kind, x, vx: 0, hp, maxHp: hp, facing: -1, flash: 0,
       fireCd: randRange(this.rng, 1.5, 3.5), bobPhase: randRange(this.rng, 0, 6.28),
       name: kind === 'ghost' ? spec.name : `${spec.name} ${pick(this.rng, ['“Petrel”', '“Widow”', '“San Roque”', '“Kestrel”', '“Banshee”', '“Albatross”'])}`,
       sinking: 0, dead: false,
@@ -107,8 +109,13 @@ export class World {
     const dx = worldX - mx, dy = worldY - my;
     let angle = Math.atan2(dy, dx);
     // Broadsides fire outward and up: clamp to a useful arc on the facing side.
+    // Facing left, atan2 reports up-left aims as negative angles; unwrap them past
+    // PI first or the clamp would snap an up-left aim to a flat, downward shot.
     if (p.facing > 0) angle = Math.max(-1.25, Math.min(0.15, angle));
-    else angle = Math.max(Math.PI - 0.15, Math.min(Math.PI + 1.25, angle));
+    else {
+      if (angle < 0) angle += Math.PI * 2;
+      angle = Math.max(Math.PI - 0.15, Math.min(Math.PI + 1.25, angle));
+    }
     const dist = Math.hypot(dx, dy);
     p.aimAngle = angle;
     p.aimPower = Math.max(300, Math.min(820, dist * 1.6));
@@ -135,8 +142,12 @@ export class World {
     const ship = fromPlayer ? p : side;
     if (fromPlayer) {
       if (p.fireCd > 0 || this.over) return 0;
-      p.fireCd = 0.85;
+      // The guns are only as fast as the hands serving them: a short-handed ship
+      // reloads slowly, a full crew briskly — so hands lost in battle, and hands
+      // hired in port, are felt in every fight.
+      p.fireCd = 0.85 * Math.max(0.8, Math.min(1.45, 15 / Math.max(4, p.crew)));
       this.shotsFired += 1;
+      this.shake = Math.min(3, this.shake + 0.8); // the deck kicks under your feet
     }
     const spec = fromPlayer ? null : ENEMY_KINDS[ship.kind];
     const angle = fromPlayer ? p.aimAngle : ship.aimAngle || 0;
@@ -153,6 +164,13 @@ export class World {
         vx: Math.cos(a) * pw, vy: Math.sin(a) * pw,
         owner: fromPlayer ? 'player' : 'enemy',
         damage: fromPlayer ? 16 : spec.damage,
+      });
+    }
+    // The muzzle flash itself: three frames of white-gold fire at the gun ports.
+    for (let i = 0; i < 3; i++) {
+      this.particles.push({
+        x: ship.x + (fromPlayer ? p.facing : ship.facing) * (52 + i * 7), y: WATER_Y - 62 + randRange(this.rng, -5, 5),
+        vx: (fromPlayer ? p.facing : ship.facing) * 26, vy: 0, life: 0.09, maxLife: 0.09, kind: 'flash', size: randRange(this.rng, 9, 15),
       });
     }
     // Muzzle smoke.
@@ -182,6 +200,9 @@ export class World {
     if (this.messageTimer > 0) this.messageTimer -= dt;
     if (p.fireCd > 0) p.fireCd -= dt;
     if (p.healFlash > 0) p.healFlash -= dt;
+    if (p.flash > 0) p.flash -= dt;
+    if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - dt * 1.6);
+    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 26);
 
     // --- wind & weather ---
     this.windTimer -= dt;
@@ -224,6 +245,7 @@ export class World {
     // --- enemies ---
     for (const e of this.enemies) {
       if (e.dead) continue;
+      if (e.flash > 0) e.flash -= dt;
       if (e.sinking > 0) { e.sinking += dt; if (e.sinking > 2.2) e.dead = true; continue; }
       const dx = p.x - e.x;
       const adx = Math.abs(dx);
@@ -236,18 +258,33 @@ export class World {
       e.fireCd -= dt;
       if (e.fireCd <= 0 && adx > 240 && adx < 760 && !this.over) {
         e.fireCd = ENEMY_KINDS[e.kind].reload * randRange(this.rng, 0.9, 1.25);
-        // Solve a rough arc onto the player's near future, with honest error.
+        // Solve a rough arc onto the player's near future, with honest error —
+        // and a ship under way is harder to range than one sitting still, so
+        // keeping way on in a fight is real armour.
         const tFly = adx / 430;
-        const tx = p.x + p.vx * tFly * 0.7 + randRange(this.rng, -70, 70);
+        const err = 70 + Math.abs(p.vx) * 0.3;
+        const tx = p.x + p.vx * tFly * 0.7 + randRange(this.rng, -err, err);
         const ty = WATER_Y - 60;
         const mx = e.x + e.facing * 46, my = WATER_Y - 62;
         const power = 500;
         const ddx = tx - mx;
-        const angle = Math.atan2(ty - my - 0.5 * GRAVITY * Math.pow(Math.abs(ddx) / power, 2) * Math.sign(1), ddx);
-        e.aimAngle = Math.atan2((ty - my) - 0.5 * GRAVITY * Math.pow(ddx / (power * Math.cos(Math.atan2(ty - my, ddx))), 2), ddx);
-        e.aimAngle = angle;
+        e.aimAngle = Math.atan2(ty - my - 0.5 * GRAVITY * Math.pow(Math.abs(ddx) / power, 2), ddx);
         e.aimPower = power;
         ev |= this.fire(e);
+      }
+    }
+    // Enemy captains keep their distance from each other: no two hulls share water.
+    for (let i = 0; i < this.enemies.length; i++) {
+      const a = this.enemies[i];
+      if (a.dead || a.sinking > 0) continue;
+      for (let j = i + 1; j < this.enemies.length; j++) {
+        const b = this.enemies[j];
+        if (b.dead || b.sinking > 0) continue;
+        const gap = b.x - a.x;
+        if (Math.abs(gap) < 170) {
+          const push = (170 - Math.abs(gap)) * 0.5 * Math.sign(gap || 1);
+          a.x = Math.max(140, a.x - push); b.x = Math.min(this.sea.width - 140, b.x + push);
+        }
       }
     }
 
@@ -267,7 +304,7 @@ export class World {
           b.gone = true; ev |= EV_HIT;
           this.burst(b.x, b.y, 'spark', 9, 80);
           this.burst(b.x, b.y, 'plank', 5, 60);
-          if (b.owner === 'player') this.damageEnemy(t, b.damage);
+          if (b.owner === 'player') ev |= this.damageEnemy(t, b.damage);
           else this.damagePlayer(b.damage);
           break;
         }
@@ -325,9 +362,12 @@ export class World {
 
   damageEnemy(e, dmg) {
     e.hp -= dmg;
+    e.flash = 0.14;
+    this.floaters.push({ x: e.x + randRange(this.rng, -24, 24), y: WATER_Y - 158, text: `-${dmg}`, life: 0.9, color: '#ffd9a0' });
     if (e.hp <= 0 && e.sinking === 0) {
       e.sinking = 0.001;
       this.kills += 1;
+      this.shake = Math.min(11, this.shake + 6);
       this.burst(e.x, WATER_Y - 40, 'plank', 16, 110);
       this.burst(e.x, WATER_Y - 20, 'smoke', 10, 40);
       // The sea gives back: loot, and for a flagship, the cursed coin.
@@ -341,14 +381,27 @@ export class World {
         this.message = `${e.name} is sinking!`;
         this.messageTimer = 3;
       }
+      return EV_SINK;
     }
+    return 0;
   }
 
   damagePlayer(dmg) {
     const p = this.player;
-    if (this.rng() < 0.3) { p.sailHp = Math.max(0, p.sailHp - dmg * 0.7); }
-    else p.hull = Math.max(0, p.hull - dmg);
-    if (this.rng() < 0.22 && p.crew > 4) { p.crew -= 1; p.morale = Math.max(5, p.morale - 6); }
+    p.flash = 0.2;
+    this.hurtFlash = 0.55;
+    this.shake = Math.min(12, this.shake + 4.5);
+    if (this.rng() < 0.3) {
+      p.sailHp = Math.max(0, p.sailHp - dmg * 0.7);
+      this.floaters.push({ x: p.x, y: WATER_Y - 158, text: 'Sails torn!', life: 1.1, color: '#ffd9a0' });
+    } else {
+      p.hull = Math.max(0, p.hull - dmg);
+      this.floaters.push({ x: p.x + randRange(this.rng, -20, 20), y: WATER_Y - 158, text: `-${dmg}`, life: 0.9, color: '#ff9a86' });
+    }
+    if (this.rng() < 0.22 && p.crew > 4) {
+      p.crew -= 1; p.morale = Math.max(5, p.morale - 6);
+      this.floaters.push({ x: p.x, y: WATER_Y - 190, text: 'A hand is lost!', life: 1.5, color: '#ffb0a0' });
+    }
   }
 
   nearPort() { return Math.abs(this.player.x - this.sea.portX) < 210; }
@@ -372,7 +425,7 @@ export class World {
   portAction(n) {
     const p = this.player;
     if (n === 1) {
-      const cost = Math.ceil((p.hullMax - p.hull) * 0.9);
+      const cost = Math.ceil((p.hullMax - p.hull) * 0.7);
       if (p.hull >= p.hullMax) return 'Hull already sound.';
       if (this.doubloons < cost) return 'Not enough doubloons to repair.';
       this.doubloons -= cost; p.hull = p.hullMax; p.healFlash = 1;

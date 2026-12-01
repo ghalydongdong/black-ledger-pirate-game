@@ -37,7 +37,7 @@ export const SEAS = [
     portName: 'Port Saffron',
     treasureX: 5200,
     enemies: 4,
-    flagshipHp: 560,
+    flagshipHp: 520,
     sky: ['#1c2f4a', '#46648c', '#c96f4a'],
     storm: 0.7,
   },

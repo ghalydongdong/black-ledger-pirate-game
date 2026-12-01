@@ -7,7 +7,7 @@ import { Input } from './input.js';
 import { render, SCREEN_OVER, SCREEN_PLAY, SCREEN_PORT, SCREEN_TITLE, SCREEN_WIN } from './render.js';
 import { stageShot } from './shots.js';
 import { Sound } from './audio.js';
-import { World, EV_BOOM, EV_COIN, EV_HIT, EV_SPLASH, EV_THUNDER } from './world.js';
+import { World, EV_BOOM, EV_COIN, EV_HIT, EV_SINK, EV_SPLASH, EV_THUNDER } from './world.js';
 
 const canvas = document.getElementById('game');
 canvas.width = VIEW.width;
@@ -40,6 +40,7 @@ if (shotName) {
   function playEvents(ev) {
     if (ev & EV_BOOM) sound.boom(false);
     if (ev & EV_HIT) sound.hit();
+    if (ev & EV_SINK) sound.sunk();
     if (ev & EV_SPLASH) sound.splash();
     if (ev & EV_COIN) sound.coin();
     if (ev & EV_THUNDER) sound.thunder();

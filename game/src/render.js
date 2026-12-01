@@ -47,7 +47,7 @@ function bar(ctx, x, y, w, h, frac, color, back = 'rgba(46,31,16,0.25)') {
 
 // ---------------------------------------------------------------- the ship
 function drawShip(ctx, x, y, o) {
-  // o: {facing, trim, sail, ghost, flagship, time, phase, sink, name, hp, maxHp, isPlayer}
+  // o: {facing, trim, sail, ghost, flagship, time, phase, sink, name, hp, maxHp, isPlayer, flash, flashColor}
   ctx.save();
   ctx.translate(x, y + Math.sin(o.time * 1.25 + o.phase) * 3.5 + (o.sink || 0) * 46);
   ctx.rotate(Math.sin(o.time * 0.9 + o.phase) * 0.018 + (o.sink || 0) * 0.35 * o.facing);
@@ -139,6 +139,14 @@ function drawShip(ctx, x, y, o) {
   ctx.closePath(); ctx.fill();
   ctx.fillStyle = '#f2ede2';
   ctx.beginPath(); ctx.arc(19, -162 + wave * 0.7, 3.6, 0, 6.29); ctx.fill();
+  // Hit flash: for a few frames after a ball strikes, the whole ship flares —
+  // pale gold for a foe's wound, hot red for our own.
+  if (o.flash > 0) {
+    ctx.globalAlpha = Math.min(0.5, o.flash * 3.4);
+    ctx.fillStyle = o.flashColor || '#fff2d8';
+    ctx.beginPath(); ctx.ellipse(0, -62, 120, 108, 0, 0, 6.29); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
   ctx.restore();
 
   // Name + health for enemies
@@ -308,10 +316,19 @@ function drawCrewPanel(ctx, world) {
   ctx.restore();
 }
 
+/** The one thing the captain must do next, in a line short enough for the panel. */
+function objectiveText(world) {
+  if (world.coinTaken) return '➤ Sail east to the beacon →';
+  const flag = world.enemies.find((e) => (e.kind === 'flagship' || e.kind === 'ghost') && !e.dead);
+  if (flag && flag.sinking > 0) return '➤ Take the cursed coin!';
+  if (flag) return flag.kind === 'ghost' ? '➤ Sink the Drowned Crown!' : '➤ Sink the flagship, take its coin';
+  return '➤ Take the cursed coin!';
+}
+
 function drawSailWind(ctx, world) {
   const p = world.player;
   const x = 14, y = 56;
-  parchmentPanel(ctx, x, y, 232, 118, null);
+  parchmentPanel(ctx, x, y, 232, 138, null);
   ctx.save(); ctx.fillStyle = INK; ctx.textAlign = 'left';
   ctx.font = 'bold 13px Georgia, serif';
   ctx.fillText('WIND', x + 14, y + 24);
@@ -331,6 +348,10 @@ function drawSailWind(ctx, world) {
   ctx.font = '11.5px Georgia, serif'; ctx.fillStyle = 'rgba(46,31,16,0.85)';
   ctx.fillText('A/D sail · W/S trim · mouse aims', x + 14, y + 84);
   ctx.fillText('Click/Space fires · E dock & dig · M mute', x + 14, y + 100);
+  ctx.beginPath(); ctx.moveTo(x + 14, y + 108); ctx.lineTo(x + 218, y + 108);
+  ctx.strokeStyle = 'rgba(138,106,52,0.5)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.font = 'bold 12px Georgia, serif'; ctx.fillStyle = '#8a2f23';
+  ctx.fillText(objectiveText(world), x + 14, y + 126);
   ctx.restore();
 }
 
@@ -341,6 +362,11 @@ export function render(ctx, world, ui) {
   const time = world.time;
   const camX = world.camX;
   ctx.clearRect(0, 0, W, H);
+  // Screen shake: broadsides kick the deck, hits and sinkings kick it harder.
+  ctx.save();
+  if (world.shake > 0.2) {
+    ctx.translate(Math.sin(time * 91.7) * world.shake * 0.6, Math.cos(time * 83.3) * world.shake * 0.45);
+  }
 
   // Sky
   const sky = ctx.createLinearGradient(0, 0, 0, WATER_Y);
@@ -444,13 +470,14 @@ export function render(ctx, world, ui) {
       facing: e.facing, trim: 0.8, sail: e.kind === 'ghost' ? undefined : ({ sloop: '#e8e0cc', frigate: '#e0654f', flagship: '#f6cf6b' })[e.kind],
       ghost: e.kind === 'ghost', flagship: e.kind === 'flagship' || e.kind === 'ghost',
       time, phase: e.bobPhase, sink: e.sinking > 0 ? Math.min(1, e.sinking / 2.2) : 0,
-      name: e.name, hp: e.hp, maxHp: e.maxHp, isPlayer: false,
+      name: e.name, hp: e.hp, maxHp: e.maxHp, isPlayer: false, flash: Math.max(0, e.flash || 0),
     });
   }
   const p = world.player;
   drawShip(ctx, p.x - camX, WATER_Y + 2, {
     facing: p.facing, trim: p.sailTrim, ghost: false, flagship: false,
     time, phase: 0, sink: world.over ? Math.min(1, world.sinkTimer / 3) : 0, isPlayer: true,
+    flash: Math.max(0, p.flash || 0), flashColor: '#ff7a5c',
   });
 
   // The cannon arc, dotted over the water
@@ -483,7 +510,8 @@ export function render(ctx, world, ui) {
   for (const pt of world.particles) {
     const a = Math.max(0, pt.life / pt.maxLife);
     const px = pt.x - camX;
-    if (pt.kind === 'smoke') { ctx.fillStyle = `rgba(210,205,195,${0.4 * a})`; ctx.beginPath(); ctx.arc(px, pt.y, pt.size, 0, 6.29); ctx.fill(); }
+    if (pt.kind === 'flash') { ctx.save(); ctx.shadowColor = 'rgba(255,190,60,0.95)'; ctx.shadowBlur = 16; ctx.fillStyle = `rgba(255,224,130,${a})`; ctx.beginPath(); ctx.arc(px, pt.y, pt.size * (0.4 + 0.6 * a), 0, 6.29); ctx.fill(); ctx.restore(); }
+    else if (pt.kind === 'smoke') { ctx.fillStyle = `rgba(210,205,195,${0.4 * a})`; ctx.beginPath(); ctx.arc(px, pt.y, pt.size, 0, 6.29); ctx.fill(); }
     else if (pt.kind === 'splash' || pt.kind === 'foam') { ctx.fillStyle = `rgba(235,248,255,${0.8 * a})`; ctx.beginPath(); ctx.arc(px, pt.y, pt.size * a + 1, 0, 6.29); ctx.fill(); }
     else if (pt.kind === 'spark') { ctx.fillStyle = `rgba(255,170,60,${a})`; ctx.fillRect(px - 2, pt.y - 2, 4, 4); }
     else if (pt.kind === 'gold') { ctx.fillStyle = `rgba(255,205,60,${a})`; ctx.beginPath(); ctx.arc(px, pt.y, 3, 0, 6.29); ctx.fill(); }
@@ -492,8 +520,24 @@ export function render(ctx, world, ui) {
   // Floaters
   ctx.font = 'bold 15px Georgia, serif'; ctx.textAlign = 'center';
   for (const f of world.floaters) {
-    ctx.fillStyle = `rgba(255,233,160,${Math.min(1, f.life)})`;
-    ctx.fillText(f.text, f.x - camX, f.y);
+    if (f.color) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, f.life);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x - camX, f.y);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = `rgba(255,233,160,${Math.min(1, f.life)})`;
+      ctx.fillText(f.text, f.x - camX, f.y);
+    }
+  }
+
+  // Hurt vignette: the edges of the world bleed red for a breath after a hit.
+  if (world.hurtFlash > 0.02) {
+    const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.34, W / 2, H / 2, H * 0.78);
+    vg.addColorStop(0, 'rgba(170,20,8,0)');
+    vg.addColorStop(1, `rgba(170,20,8,${(world.hurtFlash * 0.42).toFixed(3)})`);
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
   }
 
   // Storm rain + lightning
@@ -560,6 +604,7 @@ export function render(ctx, world, ui) {
   if (ui.screen === SCREEN_TITLE) drawTitle(ctx, world);
   if (ui.screen === SCREEN_OVER) drawOver(ctx, world);
   if (ui.screen === SCREEN_WIN) drawWin(ctx, world);
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- screens
@@ -573,7 +618,7 @@ function drawPort(ctx, world, ui) {
   ctx.font = '13.5px Georgia, serif';
   ctx.fillText(`Purse: ${world.doubloons} doubloons · Hull ${Math.ceil(p.hull)}/${p.hullMax} · Sails ${Math.ceil(p.sailHp)}% · Crew ${p.crew}/${p.crewMax} · Hold ${world.cargoCount()}/${p.cargoCap}`, x + 26, y + 62);
   const rows = [
-    ['1', 'Repair the hull', `${Math.ceil((p.hullMax - p.hull) * 0.9)} doubloons`],
+    ['1', 'Repair the hull', `${Math.ceil((p.hullMax - p.hull) * 0.7)} doubloons`],
     ['2', 'Mend the sails', `${Math.ceil((100 - p.sailHp) * 0.5)} doubloons`],
     ['3', 'Hire a hand', '12 doubloons'],
     ['4', 'Sell all cargo', 'rum 14 · silk 26 · spice 20 · gold 40'],

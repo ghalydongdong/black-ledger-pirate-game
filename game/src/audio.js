@@ -90,6 +90,23 @@ export class Sound {
     this.boom(false);
   }
 
+  sunk() {
+    if (!this.ctx || this.muted) return;
+    this.boom(true);
+    // A dying groan under the boom: a sawtooth sliding down through a lowpass,
+    // like a hull giving up its air.
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator(); osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(210, t);
+    osc.frequency.exponentialRampToValueAtTime(36, t + 1.15);
+    const filter = this.ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 480;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.15, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+    osc.connect(filter); filter.connect(gain); gain.connect(this.master);
+    osc.start(t); osc.stop(t + 1.25);
+  }
+
   coin() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
