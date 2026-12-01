@@ -1,4 +1,4 @@
-// The screenshot scenes behind ?shot=title|battle|port|glory&seed=N. Each one builds
+// The screenshot scenes behind ?shot=cover|title|battle|port|glory&seed=N. Each one builds
 // a real world from the seed and plays the real rules forward with scripted hands on
 // the helm, so every screenshot is an honest render of the game's own code — and the
 // same seed always gives the same frame.
@@ -39,6 +39,26 @@ export function stageShot(name, world) {
     for (let i = 0; i < 22; i++) world.step(STEP, { steer: 0, sailDelta: 0, fire: false });
     world.setAim(frigate.x - 30, WATER_Y - 330);
     world.camX = world.player.x - 380; // compose: both ships clear of the panels
+    return { screen: SCREEN_PLAY, portNote: '' };
+  }
+  if (name === 'cover') {
+    // The cover: the whole game in one frame — our galleon trading broadsides
+    // with a frigate at close range, the flagship's sail marked on the chart
+    // strip, the dotted arc in the air, and the crew & cargo panel open.
+    sailTo(world, 3050, 30);
+    const frigate = world.enemies.find((e) => e.kind === 'frigate') || world.enemies[0];
+    const flagship = world.enemies.find((e) => e.kind === 'flagship');
+    for (const e of world.enemies) {
+      if (e !== frigate && e !== flagship) e.x = world.player.x - 2600;
+    }
+    frigate.x = world.player.x + 500; frigate.hp = frigate.maxHp * 0.62;
+    if (flagship) flagship.x = world.player.x + 1130;
+    world.player.facing = 1;
+    world.setAim(frigate.x - 30, WATER_Y - 330);
+    world.step(STEP, { steer: 0, sailDelta: 0, fire: true });
+    for (let i = 0; i < 22; i++) world.step(STEP, { steer: 0, sailDelta: 0, fire: false });
+    world.setAim(frigate.x - 30, WATER_Y - 330);
+    world.camX = world.player.x - 330; // compose: both ships clear of the panels
     return { screen: SCREEN_PLAY, portNote: '' };
   }
   if (name === 'port') {
